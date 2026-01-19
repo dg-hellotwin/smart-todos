@@ -1,102 +1,101 @@
 #!/usr/bin/env python3
-"""Simple CLI task manager with file persistence."""
+"""CLI task manager with gRPC backend."""
 
 import argparse
-import json
-from pathlib import Path
-from datetime import datetime
-
-TASKS_FILE = Path(__file__).parent / "tasks.json"
-
-
-def load_tasks() -> list[dict]:
-    """Load tasks from JSON file."""
-    if not TASKS_FILE.exists():
-        return []
-    with open(TASKS_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def save_tasks(tasks: list[dict]) -> None:
-    """Save tasks to JSON file."""
-    with open(TASKS_FILE, "w", encoding="utf-8") as f:
-        json.dump(tasks, f, indent=2, ensure_ascii=False)
+import sys
+import grpc
+from client import TaskClient
 
 
 def add_task(description: str) -> None:
     """Add a new task."""
-    tasks = load_tasks()
-    task = {
-        "id": len(tasks) + 1,
-        "description": description,
-        "done": False,
-        "created": datetime.now().isoformat(),
-    }
-    tasks.append(task)
-    save_tasks(tasks)
-    print(f"Added task #{task['id']}: {description}")
+    try:
+        with TaskClient() as client:
+            task = client.add_task(description)
+            print(f"Added task #{task['id']}: {description}")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        print(f"Start the server with: make run-server", file=sys.stderr)
+        sys.exit(1)
 
 
 def list_tasks(show_all: bool = False) -> None:
     """List all tasks."""
-    tasks = load_tasks()
-    if not tasks:
-        print("No tasks yet. Add one with: tasks.py add 'Your task'")
-        return
+    try:
+        with TaskClient() as client:
+            tasks, total, done = client.list_tasks(show_all=show_all)
 
-    for task in tasks:
-        if not show_all and task["done"]:
-            continue
-        status = "[x]" if task["done"] else "[ ]"
-        print(f"{status} {task['id']}. {task['description']}")
+            if not tasks:
+                print("No tasks yet. Add one with: tasks.py add 'Your task'")
+                return
 
-    done_count = sum(1 for t in tasks if t["done"])
-    print(f"\n{done_count}/{len(tasks)} completed")
+            for task in tasks:
+                status = "[x]" if task["done"] else "[ ]"
+                print(f"{status} {task['id']}. {task['description']}")
+
+            print(f"\n{done}/{total} completed")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        print(f"Start the server with: make run-server", file=sys.stderr)
+        sys.exit(1)
 
 
 def mark_done(task_id: int) -> None:
     """Mark a task as done."""
-    tasks = load_tasks()
-    for task in tasks:
-        if task["id"] == task_id:
-            task["done"] = True
-            save_tasks(tasks)
-            print(f"Marked task #{task_id} as done: {task['description']}")
-            return
-    print(f"Task #{task_id} not found")
+    try:
+        with TaskClient() as client:
+            task, found = client.mark_done(task_id)
+            if found:
+                print(f"Marked task #{task_id} as done: {task['description']}")
+            else:
+                print(f"Task #{task_id} not found")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        sys.exit(1)
 
 
 def mark_undone(task_id: int) -> None:
     """Mark a task as not done."""
-    tasks = load_tasks()
-    for task in tasks:
-        if task["id"] == task_id:
-            task["done"] = False
-            save_tasks(tasks)
-            print(f"Marked task #{task_id} as not done")
-            return
-    print(f"Task #{task_id} not found")
+    try:
+        with TaskClient() as client:
+            task, found = client.mark_undone(task_id)
+            if found:
+                print(f"Marked task #{task_id} as not done")
+            else:
+                print(f"Task #{task_id} not found")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        sys.exit(1)
 
 
 def remove_task(task_id: int) -> None:
     """Remove a task."""
-    tasks = load_tasks()
-    for i, task in enumerate(tasks):
-        if task["id"] == task_id:
-            removed = tasks.pop(i)
-            save_tasks(tasks)
-            print(f"Removed task #{task_id}: {removed['description']}")
-            return
-    print(f"Task #{task_id} not found")
+    try:
+        with TaskClient() as client:
+            # Get task description before removing
+            tasks, _, _ = client.list_tasks(show_all=True)
+            task_to_remove = next((t for t in tasks if t["id"] == task_id), None)
+
+            found = client.remove_task(task_id)
+            if found:
+                desc = task_to_remove["description"] if task_to_remove else "task"
+                print(f"Removed task #{task_id}: {desc}")
+            else:
+                print(f"Task #{task_id} not found")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        sys.exit(1)
 
 
 def clear_done() -> None:
     """Remove all completed tasks."""
-    tasks = load_tasks()
-    remaining = [t for t in tasks if not t["done"]]
-    removed_count = len(tasks) - len(remaining)
-    save_tasks(remaining)
-    print(f"Cleared {removed_count} completed task(s)")
+    try:
+        with TaskClient() as client:
+            removed_count = client.clear_done()
+            print(f"Cleared {removed_count} completed task(s)")
+    except grpc.RpcError:
+        print(f"Error: Unable to connect to task server. Is it running?", file=sys.stderr)
+        sys.exit(1)
 
 
 def main():

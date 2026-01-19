@@ -1,5 +1,11 @@
 __pycache__/
 *.pyc
 tasks.json
+tasks.json.backup.*
 .venv/
 .idea/
+generated/
+
+# uv
+uv.lock
+.python-version
